@@ -15,6 +15,13 @@ import "core:math/linalg"
 import "core:os"
 import "core:time"
 
+Fly_Camera :: struct {
+	velocity:    [3]f32,
+	yaw, pitch:  f32,
+	target_zoom: f32,
+	zoom:        f32,
+}
+
 Fly_Camera_Controls :: struct {
 	walk_forward:      binput.Key,
 	walk_backward:     binput.Key,
@@ -25,14 +32,6 @@ Fly_Camera_Controls :: struct {
 	boost:             binput.Key,
 	zoom_amount:       f32,
 	mouse_sensitivity: f32,
-}
-
-Fly_Camera :: struct {
-	velocity:    [3]f32,
-	yaw, pitch:  f32,
-	target_zoom: f32,
-	zoom:        f32,
-	options:     Fly_Camera_Options,
 }
 
 Fly_Camera_Options :: struct {
@@ -131,14 +130,12 @@ main :: proc() {
 
 	world := becs.create_world()
 	defer becs.destroy_world(world)
-
-	becs.insert_resource(world, default_flycam_controls())
-	becs.insert_resource(world, brender.Clear_Color({0.3, 0.6, 1.0, 1.0}))
 	becs.spawn(
 		world,
 		bmath.TRANSFORM_IDENTITY,
 		brender.Camera{},
-		Fly_Camera{options = default_flycam_options()},
+		brender.Clear_Color{{0.3, 0.6, 1.0, 1.0}},
+		Fly_Camera{},
 	)
 	becs.spawn(world, brender.Ambient_Light{color = {0.3, 0.6, 1.0}, illuminance = 1.0})
 	becs.spawn(
@@ -228,12 +225,15 @@ main :: proc() {
 }
 
 control_flycam :: proc(world: ^becs.World, input: ^binput.Input, dt: f32) {
-	default_controls := default_flycam_controls()
-	controls := becs.get_resource(world, Fly_Camera_Controls) or_else &default_controls
-	flycam, transform, _, err := becs.query_single(world, Fly_Camera, bmath.Transform)
+	flycam, transform, entity, err := becs.query_single(world, Fly_Camera, bmath.Transform)
 	if err != nil {
 		return
 	}
+
+	default_options := default_flycam_options()
+	default_controls := default_flycam_controls()
+	flycam_controls := becs.get_component(world, entity, Fly_Camera_Controls) or_else &default_controls
+	flycam_options := becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
 
 	// Walk around
 	right := bmath.transform_right(transform^)
@@ -241,56 +241,59 @@ control_flycam :: proc(world: ^becs.World, input: ^binput.Input, dt: f32) {
 	front.y = 0.0
 
 	wish := [3]f32{0.0, 0.0, 0.0}
-	if .Pressed in binput.get_key(input, controls.walk_forward) {
+	if .Pressed in binput.get_key(input, flycam_controls.walk_forward) {
 		wish += front
 	}
-	if .Pressed in binput.get_key(input, controls.walk_backward) {
+	if .Pressed in binput.get_key(input, flycam_controls.walk_backward) {
 		wish -= front
 	}
-	if .Pressed in binput.get_key(input, controls.walk_left) {
+	if .Pressed in binput.get_key(input, flycam_controls.walk_left) {
 		wish -= right
 	}
-	if .Pressed in binput.get_key(input, controls.walk_right) {
+	if .Pressed in binput.get_key(input, flycam_controls.walk_right) {
 		wish += right
 	}
-	if .Pressed in binput.get_key(input, controls.go_up) {
+	if .Pressed in binput.get_key(input, flycam_controls.go_up) {
 		wish.y += 1.0
 	}
-	if .Pressed in binput.get_key(input, controls.go_down) {
+	if .Pressed in binput.get_key(input, flycam_controls.go_down) {
 		wish.y -= 1.0
 	}
 
 	wish = linalg.normalize0(wish)
-	speed := flycam.options.speed
-	if .Pressed in binput.get_key(input, controls.boost) {
-		speed *= flycam.options.boost
+	speed := flycam_options.speed
+	if .Pressed in binput.get_key(input, flycam_controls.boost) {
+		speed *= flycam_options.boost
 	}
 
-	flycam.velocity += (wish * speed - flycam.velocity) * (1 - math.exp(-flycam.options.damp * dt))
+	flycam.velocity += (wish * speed - flycam.velocity) * (1 - math.exp(-flycam_options.damp * dt))
 
 	// Look around and zoom
-	flycam.yaw -= f32(input.cursor_delta.x) * controls.mouse_sensitivity
-	flycam.pitch -= f32(input.cursor_delta.y) * controls.mouse_sensitivity
+	flycam.yaw -= f32(input.cursor_delta.x) * flycam_controls.mouse_sensitivity
+	flycam.pitch -= f32(input.cursor_delta.y) * flycam_controls.mouse_sensitivity
 	flycam.pitch = clamp(flycam.pitch, -1.56, 1.56)
-	flycam.target_zoom += controls.zoom_amount * f32(input.scroll_delta.y)
+	flycam.target_zoom += flycam_controls.zoom_amount * f32(input.scroll_delta.y)
 }
 
 update_flycam :: proc(world: ^becs.World, dt: f32) {
-	flycam, transform, _, err := becs.query_single(world, Fly_Camera, bmath.Transform)
+	flycam, transform, entity, err := becs.query_single(world, Fly_Camera, bmath.Transform)
 	if err != nil {
 		return
 	}
+
+	default_options := default_flycam_options()
+	flycam_options := becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
 
 	transform.translation += flycam.velocity * dt
 	flycam.zoom = linalg.lerp(
 		flycam.zoom,
 		flycam.target_zoom,
-		min(flycam.options.zoom_speed * dt, 1.0),
+		min(flycam_options.zoom_speed * dt, 1.0),
 	)
 }
 
 update_camera :: proc(world: ^becs.World) {
-	flycam, camera, transform, _, err := becs.query_single(
+	flycam, camera, transform, entity, err := becs.query_single(
 		world,
 		Fly_Camera,
 		brender.Camera,
@@ -300,13 +303,15 @@ update_camera :: proc(world: ^becs.World) {
 		return
 	}
 
-	transform.rotation = linalg.quaternion_from_euler_angles(flycam.yaw, flycam.pitch, 0.0, .YXZ)
+	default_options := default_flycam_options()
+	flycam_options := becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
 
+	transform.rotation = linalg.quaternion_from_euler_angles(flycam.yaw, flycam.pitch, 0.0, .YXZ)
 	switch &p in camera.projection {
 	case bmath.Orthographic_Projection:
 	case bmath.Perspective_Projection:
 		fov :=
-			2 * math.atan(math.tan(flycam.options.base_fov_radians * 0.5) / math.exp(flycam.zoom))
+			2 * math.atan(math.tan(flycam_options.base_fov_radians * 0.5) / math.exp(flycam.zoom))
 		max_fov := math.to_radians_f32(140.0)
 		p.fov_radians = min(fov, max_fov)
 	}

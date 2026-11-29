@@ -14,16 +14,20 @@ public struct LambertMaterial: Material {
         float normalFactor;
         BindlessTexture2D baseColorTexture;
         BindlessTexture2D normalMap;
-        BindlessSampler sampler;
+        BindlessTextureSampler sampler;
         uint flags;
     }
 
     static Tuple<SurfaceOutput, LambertBrdf> Sample(uint64_t paramsAddress, SurfaceInput input) {
         let params = *(Params*)paramsAddress;
+        let sampler = params.sampler.GetResource();
 
         var baseColor = params.baseColorFactor;
         if ((params.flags & HAS_BASE_COLOR_TEXTURE) != 0) {
-            baseColor *= params.baseColorTexture.Sample(params.sampler, input.texCoords); 
+            baseColor *= params
+                .baseColorTexture
+                .GetResource()
+                .Sample(sampler, input.texCoords); 
         }
 
         let geometryNormal = input.geometryNormal;
@@ -31,7 +35,10 @@ public struct LambertMaterial: Material {
         let geometryBitangent = input.tangentHandedness * cross(geometryNormal, geometryTangent);
         var localNormal = float3(0.0, 0.0, 1.0);
         if ((params.flags & HAS_NORMAL_MAP) != 0) {
-            let sampledNormal = params.normalMap.Sample(params.sampler, input.texCoords).xyz;
+            let sampledNormal = params
+                .normalMap
+                .GetResource()
+                .Sample(sampler, input.texCoords).xyz;
             localNormal = 2.0 * sampledNormal - 1.0;
         }
         let normal = normalize(

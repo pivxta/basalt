@@ -10,17 +10,9 @@ public struct BindlessTexture2D {
     public Texture2D GetResource() {
         return textures[NonUniformResourceIndex(this.index)];
     }
-
-    public float4 Sample(BindlessSampler sampler, float2 coords) {
-        return this.GetResource().Sample(sampler.GetResource(), coords);
-    }
-
-    public float4 SampleGrad(BindlessSampler sampler, float2 coords, float2 dx, float2 dy) {
-        return this.GetResource().SampleGrad(sampler.GetResource(), coords, dx, dy);
-    }
 }
 
-public struct BindlessSampler {
+public struct BindlessTextureSampler {
     uint index;
 
     public SamplerState GetResource() {

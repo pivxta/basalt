@@ -57,10 +57,10 @@ Pipelines :: struct {
 }
 
 Graphics_Pipeline_Key :: struct {
-	target:       Graphics_Target_Id,
-	vertex:       Shader_Program_Id,
-	fragment:     Maybe(Shader_Program_Id),
-	raster_state: Raster_State,
+	target:           Graphics_Target_Id,
+	vertex_program:   Shader_Program_Id,
+	fragment_program: Maybe(Shader_Program_Id),
+	raster_state:     Raster_State,
 }
 
 @(private = "file")
@@ -80,7 +80,6 @@ pipelines_init :: proc(
 	pipelines: ^Pipelines,
 	device: Device,
 	set_layouts: []vk.DescriptorSetLayout,
-	push_constant_ranges: []vk.PushConstantRange,
 	allocator := context.allocator,
 ) -> (
 	result: vk.Result,
@@ -89,6 +88,11 @@ pipelines_init :: proc(
 		pipelines_destroy(pipelines, device)
 	}
 
+	push_constant_stages := vk.ShaderStageFlags_ALL
+	push_constant_max_size := device.properties.limits.maxPushConstantsSize
+	push_constant_ranges := []vk.PushConstantRange {
+		{stageFlags = push_constant_stages, size = push_constant_max_size},
+	}
 	layout_info := vk.PipelineLayoutCreateInfo {
 		sType                  = .PIPELINE_LAYOUT_CREATE_INFO,
 		setLayoutCount         = u32(len(set_layouts)),
@@ -275,7 +279,7 @@ get_pipeline_cache_path :: proc(
 
 pipelines_get_or_add :: pipelines_get_or_add_graphics
 
-pipelines_get_handle :: pipelines_get_graphics_handle
+pipelines_get :: pipelines_get_graphics_handle
 
 @(require_results)
 pipelines_get_or_add_graphics :: proc(
@@ -373,8 +377,8 @@ create_graphics_pipeline :: proc(
 	result: vk.Result,
 ) {
 	shader_stages := [dynamic; 2]vk.PipelineShaderStageCreateInfo{}
-	append(&shader_stages, shaders_get_stage_info(shaders, key.vertex))
-	if fragment, ok := key.fragment.?; ok {
+	append(&shader_stages, shaders_get_stage_info(shaders, key.vertex_program))
+	if fragment, ok := key.fragment_program.?; ok {
 		append(&shader_stages, shaders_get_stage_info(shaders, fragment))
 	}
 

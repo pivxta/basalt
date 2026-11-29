@@ -11,16 +11,17 @@ public struct UnlitMaterial: Material {
     struct Params {
         float3 colorFactor;
         BindlessTexture2D color;
-        BindlessSampler sampler;
+        BindlessTextureSampler sampler;
         uint flags;
     }
 
     static Tuple<SurfaceOutput, UnlitBrdf> Sample(uint64_t paramsAddress, SurfaceInput input) {
         let params = *(Params*)paramsAddress;
+        let sampler = params.sampler.GetResource();
     
         var emission = params.colorFactor;
         if ((params.flags & HAS_COLOR_TEXTURE) != 0) {
-            emission *= params.color.Sample(params.sampler, input.texCoords).rgb; 
+            emission *= params.color.GetResource().Sample(sampler, input.texCoords).rgb; 
         }
 
         SurfaceOutput surfaceOut = {};

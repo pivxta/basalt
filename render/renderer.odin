@@ -1,5 +1,6 @@
 package brender
 import becs "../ecs"
+import "core:math"
 import bimage "../image"
 import bmath "../math"
 import bmesh "../mesh"
@@ -18,25 +19,32 @@ MESH_POOL_CAPACITY :: 128 * mem.Megabyte
 INDEX_POOL_CAPACITY :: 128 * mem.Megabyte
 ARENA_CAPACITY :: 128 * mem.Megabyte
 TEXTURES_CAPACITY :: 65536
+RENDER_TARGETS_CAPACITY :: 65536
 
 Renderer :: struct {
-	instance:       Instance,
-	device:         Device,
-	surface:        Surface,
-	swapchain:      Swapchain,
-	frame_ring:     Frame_Ring,
-	upload_queue:   Upload_Queue,
-	mipgen_queue:   Mipgen_Queue,
-	meshes:         Meshes,
-	textures:       Textures,
-	materials:      Materials,
-	shaders:        Shaders,
-	pipelines:      Pipelines,
-	passes:         Passes,
-	arena:          virtual.Arena,
-	forward_pass:   Pass_Kind_Id,
-	forward_target: Graphics_Target_Id,
-	depth_texture:  Texture,
+	instance:         Instance,
+	device:           Device,
+	surface:          Surface,
+	swapchain:        Swapchain,
+	frame_ring:       Frame_Ring,
+	upload_queue:     Upload_Queue,
+	mipgen_queue:     Mipgen_Queue,
+	meshes:           Meshes,
+	textures:         Textures,
+	materials:        Materials,
+	shaders:          Shaders,
+	pipelines:        Pipelines,
+	passes:           Passes,
+	render_targets:   Render_Targets,
+
+	arena:            virtual.Arena,
+	forward_pass:     Material_Pass_Id,
+	forward_target:   Graphics_Target_Id,
+	tonemap_target:   Graphics_Target_Id,
+	hdr_target:       Render_Target_Handle,
+	depth_target:     Render_Target_Handle,
+	swapchain_target: Render_Target_Handle,
+	tonemap_pipeline: Graphics_Pipeline_Id,
 }
 
 Draw_Error :: enum {
@@ -57,6 +65,7 @@ Error :: union #shared_nil {
 	Slang_Error,
 	Texture_Error,
 	Buffer_Error,
+	Shader_Error,
 	runtime.Allocator_Error,
 	vk.Result,
 }
@@ -99,14 +108,31 @@ Lighting_Data :: struct {
 	dir_light_count:      u32,
 }
 
-Push_Constants_Data :: struct {
+Forward_Data :: struct {
 	view_address:      Device_Address,
 	draws_address:     Device_Address,
 	instances_address: Device_Address,
 	lighting_address:  Device_Address,
 }
 
+Tonemapping_Operator_Kind :: enum u32 {
+	Agx,
+	Reinhard,
+	Reinhard_Luminance,
+	Clamp,
+}
+
+Tonemapping_Data :: struct {
+	input_target:         Render_Target_Index,
+	operator_kind:        Tonemapping_Operator_Kind,
+	agx_look:             Agx_Look,
+	reinhard_white_point: f32,
+	exposure:             f32,
+}
+
 Frame_Data :: struct {
+	tonemapping:          Tonemapping_Operator,
+	exposure:             f32,
 	clear_color:          [4]f32,
 	view:                 Scratch_Subbuffer(View_Data),
 	indexed_draws:        Scratch_Subbuffer(Draw_Data),
@@ -192,15 +218,19 @@ init_renderer :: proc(renderer: ^Renderer, window: ^bwindow.Window) -> Error {
 		TEXTURES_CAPACITY,
 	) or_return
 
-	set_layouts := get_set_layouts(renderer)
-	push_constant_ranges := get_push_constant_ranges()
-	pipelines_init(
-		&renderer.pipelines,
-		renderer.device,
-		set_layouts[:],
-		push_constant_ranges[:],
+	render_targets_init(
+		&renderer.render_targets, 
+		renderer.device, 
+		RENDER_TARGETS_CAPACITY,
 	) or_return
 
+	set_layouts := []vk.DescriptorSetLayout {
+		textures_get_sampler_set_layout(renderer.textures),
+		textures_get_texture_set_layout(renderer.textures),
+		render_targets_get_sampler_set_layout(renderer.render_targets),
+		render_targets_get_texture_set_layout(renderer.render_targets),
+	}
+	pipelines_init(&renderer.pipelines, renderer.device, set_layouts) or_return
 	shaders_init(&renderer.shaders, {"shaders/"}) or_return
 	passes_init(&renderer.passes, &renderer.shaders, &renderer.pipelines, &renderer.materials)
 
@@ -209,6 +239,77 @@ init_renderer :: proc(renderer: ^Renderer, window: ^bwindow.Window) -> Error {
 
 @(private = "file")
 setup_renderer :: proc(renderer: ^Renderer) -> Error {
+	swapchain_configure(&renderer.swapchain, renderer.device, renderer.surface) or_return
+
+	render_targets_resize_swapchain(
+		&renderer.render_targets, 
+		renderer.device,
+		renderer.frame_ring,
+		renderer.swapchain.extent,
+	) or_return
+
+	renderer.swapchain_target = reserve_render_target(renderer)
+	renderer.hdr_target = add_render_target(renderer, {format = .R16G16B16A16_SFLOAT}) or_return
+	renderer.depth_target = add_render_target(renderer, {format = .D32_SFLOAT}) or_return
+
+	renderer.forward_target = pipelines_add_target(
+		&renderer.pipelines,
+		Attachment_Formats {
+			color = {.R16G16B16A16_SFLOAT}, 
+			depth = .D32_SFLOAT, 
+			samples = ._1,
+		},
+	)
+
+	renderer.forward_pass = add_material_pass(
+		renderer,
+		Material_Pass {
+			name = "Forward",
+			select = forward_select,
+			target = renderer.forward_target,
+			base_state = {depth_test = .Closer_Or_Equal, depth_write = true},
+		},
+	)
+
+	renderer.tonemap_target = pipelines_add_target(
+		&renderer.pipelines,
+		Attachment_Formats {
+			color = {renderer.swapchain.format},
+			samples = ._1,
+		},
+	)
+
+	tonemap_vertex := shaders_get_program(
+		&renderer.shaders,
+		renderer.device,
+		stage = .VERTEX,
+		entry = "VSMain",
+		module = "entries/fullscreen.slang",
+	) or_return
+
+	tonemap_fragment := shaders_get_program(
+		&renderer.shaders,
+		renderer.device,
+		stage = .FRAGMENT,
+		entry = "FSMain",
+		module = "entries/tonemap.slang",
+	) or_return
+
+	renderer.tonemap_pipeline = pipelines_get_or_add(
+		&renderer.pipelines,
+		renderer.device,
+		renderer.shaders,
+		Graphics_Pipeline_Key {
+			target = renderer.tonemap_target,
+			vertex_program = tonemap_vertex,
+			fragment_program = tonemap_fragment,
+			raster_state = Raster_State {
+				cull_mode = .None,
+				blend_mode = .Opaque,
+			},
+		},
+	) or_return
+
 	register_material_type(
 		renderer,
 		Lambert_Material,
@@ -217,6 +318,7 @@ setup_renderer :: proc(renderer: ^Renderer) -> Error {
 		module_name = "materials/lambert",
 		resolve = resolve_lambert,
 	)
+
 	register_material_type(
 		renderer,
 		Unlit_Material,
@@ -226,45 +328,7 @@ setup_renderer :: proc(renderer: ^Renderer) -> Error {
 		resolve = resolve_unlit,
 	)
 
-	swapchain_configure(&renderer.swapchain, renderer.device, renderer.surface) or_return
-	create_depth_texture(renderer) or_return
-
-	renderer.forward_target = pipelines_add_target(
-		&renderer.pipelines,
-		{color = {renderer.swapchain.format}, depth = .D32_SFLOAT, samples = ._1},
-	)
-
-	renderer.forward_pass = passes_add_kind(
-		&renderer.passes,
-		renderer.device,
-		{
-			name = "Forward",
-			target = renderer.forward_target,
-			base_state = {depth_test = .Closer_Or_Equal, depth_write = true},
-			select = forward_select,
-		},
-	)
-
 	return nil
-}
-
-@(private = "file")
-get_set_layouts :: proc(renderer: ^Renderer) -> [2]vk.DescriptorSetLayout {
-	return {
-		textures_get_sampler_set_layout(renderer.textures),
-		textures_get_texture_set_layout(renderer.textures),
-	}
-}
-
-@(private = "file")
-get_push_constant_ranges :: proc() -> [1]vk.PushConstantRange {
-	return {
-		vk.PushConstantRange {
-			stageFlags = {.VERTEX, .FRAGMENT},
-			offset = 0,
-			size = size_of(Push_Constants_Data),
-		},
-	}
 }
 
 destroy_renderer :: proc(r: ^Renderer) {
@@ -276,10 +340,9 @@ destroy_renderer :: proc(r: ^Renderer) {
 		_ = vk.DeviceWaitIdle(r.device.logical)
 	}
 
-	destroy_depth_texture(r)
-
 	passes_destroy(&r.passes)
 	pipelines_destroy(&r.pipelines, r.device)
+	render_targets_destroy(&r.render_targets, r.device)
 	textures_destroy(&r.textures, r.device)
 	materials_destroy(&r.materials, r.device)
 	meshes_destroy(&r.meshes, r.device)
@@ -293,6 +356,62 @@ destroy_renderer :: proc(r: ^Renderer) {
 	instance_destroy(&r.instance)
 	virtual.arena_destroy(&r.arena)
 	free(r)
+}
+
+@(require_results)
+add_material_pass :: proc(renderer: ^Renderer, kind: Material_Pass) -> Material_Pass_Id {
+	assert(renderer != nil)
+	return passes_add_material_pass(&renderer.passes, renderer.device, kind)
+}
+
+@(require_results)
+reserve_render_target :: proc(renderer: ^Renderer) -> Render_Target_Handle {
+	assert(renderer != nil)
+	return render_targets_reserve(&renderer.render_targets)
+}
+
+@(require_results)
+add_render_target :: proc(
+	renderer: ^Renderer, 
+	desc: Render_Target_Desc,
+ 	location := #caller_location,
+) -> (
+	handle: Render_Target_Handle, 
+	err: Render_Target_Error,
+) {
+	assert(renderer != nil)
+	handle, err = render_targets_add(&renderer.render_targets, renderer.device, desc)
+	if err != nil {
+		log.errorf("Failed to add render target: %v", err, location = location)
+		return {}, err
+	}
+	return handle, nil
+}
+
+@(require_results)
+replace_render_target :: proc(
+	renderer: ^Renderer,
+	handle: Render_Target_Handle,
+	desc: Render_Target_Desc,
+	location := #caller_location,
+) -> Render_Target_Error {
+	assert(renderer != nil)
+	if err := render_targets_replace(
+		&renderer.render_targets, 
+		renderer.device,
+		renderer.frame_ring,
+		handle,
+		desc,
+	); err != nil {
+		log.errorf("Failed to replace render target: %v", err, location = location)
+		return err
+	}
+	return nil
+}
+
+remove_render_target :: proc(renderer: ^Renderer, handle: Render_Target_Handle) {
+	assert(renderer != nil)
+	render_targets_remove(&renderer.render_targets, renderer.frame_ring, handle)
 }
 
 @(require_results)
@@ -493,7 +612,7 @@ forward_select :: proc(
 	props: Material_Properties,
 	idents: Material_Identifiers,
 	base: Raster_State,
-) -> Maybe(Pass_Selection) {
+) -> Maybe(Material_Pass_Selection) {
 	vertex, vertex_err := shaders_get_program(
 		shaders,
 		device,
@@ -526,7 +645,7 @@ forward_select :: proc(
 		state.depth_write = false
 	}
 
-	return {vertex = vertex, fragment = fragment, raster_state = state}
+	return {vertex_program = vertex, fragment_program = fragment, raster_state = state}
 }
 
 @(require_results)
@@ -541,7 +660,7 @@ draw :: proc(renderer: ^Renderer, world: ^becs.World) -> Error {
 
 	new_variants := materials_take_new_variants(&renderer.materials)
 	for variant in new_variants {
-		passes_add_variant(&renderer.passes, renderer.device, variant)
+		passes_add_material_variant(&renderer.passes, renderer.device, variant)
 	}
 
 	updates := textures_take_updates(&renderer.textures)
@@ -626,6 +745,12 @@ reconfigure_targets :: proc(r: ^Renderer) -> Error {
 
 	old_format := r.swapchain.format
 	swapchain_configure(&r.swapchain, r.device, r.surface) or_return
+	render_targets_resize_swapchain(
+		&r.render_targets, 
+		r.device, 
+		r.frame_ring,
+		r.swapchain.extent,
+	) or_return
 	new_format := r.swapchain.format
 	if old_format != new_format {
 		pipelines_set_target(
@@ -633,12 +758,11 @@ reconfigure_targets :: proc(r: ^Renderer) -> Error {
 			r.device,
 			r.frame_ring,
 			r.shaders,
-			r.forward_target,
-			{color = {r.swapchain.format}, depth = .D32_SFLOAT, samples = ._1},
+			r.tonemap_target,
+			{color = {r.swapchain.format}, samples = ._1},
 		) or_return
 	}
 
-	create_depth_texture(r) or_return
 	return nil
 }
 
@@ -666,7 +790,7 @@ write_frame_data :: proc(
 ) {
 	width := int(renderer.swapchain.extent.width)
 	height := int(renderer.swapchain.extent.height)
-	camera, camera_transform, _, _ := becs.query_single(world, Camera, bmath.Transform)
+	camera, camera_transform, camera_entity, _ := becs.query_single(world, Camera, bmath.Transform)
 	data.view = scratch_new_clone(
 		frame.scratch,
 		View_Data {
@@ -674,6 +798,27 @@ write_frame_data :: proc(
 			world_to_clip = get_world_to_clip_matrix(camera^, camera_transform^, width, height),
 		},
 	) or_return
+
+	exposure, exposure_found := becs.get_component(world, camera_entity, Exposure)
+	if exposure_found {
+		data.exposure = math.exp_f32(math.LN2 * exposure.compensation_ev)
+	} else {
+		data.exposure = 1.0
+	}
+
+	tonemapping, tonemapping_found := becs.get_component(world, camera_entity, Tonemapping)
+	if tonemapping_found {
+		data.tonemapping = tonemapping.operator
+	} else {
+		data.tonemapping = {}
+	}
+
+	clear_color, clear_color_found := becs.get_component(world, camera_entity, Clear_Color)
+	if clear_color_found {
+		data.clear_color = clear_color.color
+	} else {
+		data.clear_color = [4]f32{0.1, 0.1, 0.1, 1.0}
+	}
 
 	point_light_count := u32(0)
 	point_light_query := becs.query(world, bmath.Transform, Point_Light)
@@ -740,7 +885,7 @@ write_frame_data :: proc(
 				continue
 			}
 
-			pipeline, has_pipeline := passes_get_pipeline(
+			pipeline, has_pipeline := passes_get_material_pipeline(
 				renderer.passes,
 				renderer.forward_pass,
 				material_info.variant,
@@ -855,12 +1000,6 @@ write_frame_data :: proc(
 		}
 	}
 
-	clear_color_resource, clear_color_found := becs.get_resource(world, Clear_Color)
-	if clear_color_found {
-		data.clear_color = ([4]f32)(clear_color_resource^)
-	} else {
-		data.clear_color = [4]f32{0.1, 0.1, 0.1, 1.0}
-	}
 	return data, true
 }
 
@@ -870,87 +1009,95 @@ record_commands :: proc(
 	frame_data: Frame_Data,
 	swapchain_texture: Swapchain_Texture,
 ) {
-	subresource_range := vk.ImageSubresourceRange {
-		aspectMask     = {.COLOR},
-		baseMipLevel   = 0,
-		levelCount     = 1,
-		baseArrayLayer = 0,
-		layerCount     = 1,
-	}
+	usage_batch := usage_batch_make()
 
-	record_image_barrier(
-		commands,
-		{
-			image = renderer.depth_texture.handle,
-			srcStageMask = {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
-			srcAccessMask = {.DEPTH_STENCIL_ATTACHMENT_WRITE},
-			dstStageMask = {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
-			dstAccessMask = {.DEPTH_STENCIL_ATTACHMENT_READ, .DEPTH_STENCIL_ATTACHMENT_WRITE},
-			oldLayout = .UNDEFINED,
-			newLayout = .DEPTH_ATTACHMENT_OPTIMAL,
-			subresourceRange = vk.ImageSubresourceRange {
-				aspectMask = {.DEPTH},
-				baseMipLevel = 0,
-				levelCount = 1,
-				baseArrayLayer = 0,
-				layerCount = 1,
-			},
-		},
+	render_targets_bind(
+		&renderer.render_targets, 
+		renderer.swapchain_target,
+		swapchain_texture.texture^,
+		RENDER_TARGET_STATE_SWAPCHAIN_ACQUIRED,
 	)
-	record_image_barrier(
-		commands,
-		{
-			image = swapchain_texture.texture.handle,
-			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			srcAccessMask = {},
-			dstStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
-			oldLayout = .UNDEFINED,
-			newLayout = .COLOR_ATTACHMENT_OPTIMAL,
-			subresourceRange = subresource_range,
-		},
+
+	usage_batch_add(
+		&usage_batch,
+		renderer.depth_target,
+		{RENDER_TARGET_USAGE_DEPTH_ATTACHMENT_DISCARD},
 	)
-	record_draw_commands(renderer, commands, frame_data, swapchain_texture)
-	record_image_barrier(
+	usage_batch_add(
+		&usage_batch,
+		renderer.hdr_target,
+		{RENDER_TARGET_USAGE_COLOR_ATTACHMENT_DISCARD},
+	)
+	usage_batch_flush(&usage_batch, &renderer.render_targets, commands)
+
+	record_forward_commands(renderer, commands, frame_data)
+
+	usage_batch_add(
+		&usage_batch,
+		renderer.hdr_target,
+		{RENDER_TARGET_USAGE_FRAGMENT_SHADER_READ},
+	)
+	usage_batch_add(
+		&usage_batch,
+		renderer.swapchain_target,
+		{RENDER_TARGET_USAGE_COLOR_ATTACHMENT_DISCARD},
+	)
+	usage_batch_flush(&usage_batch, &renderer.render_targets, commands)
+
+	record_tonemap_commands(renderer, commands, frame_data)
+
+	usage_batch_add_immediate(
+		&usage_batch,
+		&renderer.render_targets,
 		commands,
-		{
-			image = swapchain_texture.texture.handle,
-			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-			dstStageMask = {},
-			dstAccessMask = {},
-			oldLayout = .COLOR_ATTACHMENT_OPTIMAL,
-			newLayout = .PRESENT_SRC_KHR,
-			subresourceRange = subresource_range,
-		},
+		renderer.swapchain_target,
+		{RENDER_TARGET_USAGE_PRESENT},
 	)
 }
 
-record_draw_commands :: proc(
+record_forward_commands :: proc(
 	renderer: ^Renderer,
 	commands: vk.CommandBuffer,
 	frame_data: Frame_Data,
-	swapchain_texture: Swapchain_Texture,
 ) {
+	color_texture, color_ok := render_targets_get_texture(
+		&renderer.render_targets, 
+		renderer.hdr_target,
+	)
+	depth_texture, depth_ok := render_targets_get_texture(
+		&renderer.render_targets, 
+		renderer.depth_target,
+	)
+	if !color_ok || !depth_ok {
+		return
+	}
+
 	color_attachment_info := vk.RenderingAttachmentInfo {
 		sType = .RENDERING_ATTACHMENT_INFO,
-		imageView = swapchain_texture.texture.full_view.handle,
+		imageView = color_texture.full_view.handle,
 		imageLayout = .COLOR_ATTACHMENT_OPTIMAL,
 		storeOp = .STORE,
 		loadOp = .CLEAR,
 		clearValue = {color = {float32 = frame_data.clear_color}},
 	}
+
 	depth_attachment_info := vk.RenderingAttachmentInfo {
 		sType = .RENDERING_ATTACHMENT_INFO,
-		imageView = renderer.depth_texture.full_view.handle,
+		imageView = depth_texture.full_view.handle,
 		imageLayout = .DEPTH_ATTACHMENT_OPTIMAL,
 		storeOp = .STORE,
 		loadOp = .CLEAR,
 		clearValue = {depthStencil = {depth = 0.0}},
 	}
+
+	extent := vk.Extent2D {
+		width = color_texture.extent.width, 
+		height = color_texture.extent.height,
+	}
+
 	render_info := vk.RenderingInfo {
 		sType = .RENDERING_INFO,
-		renderArea = {offset = {0, 0}, extent = renderer.swapchain.extent},
+		renderArea = {offset = {0, 0}, extent = extent},
 		layerCount = 1,
 		colorAttachmentCount = 1,
 		pColorAttachments = &color_attachment_info,
@@ -962,8 +1109,8 @@ record_draw_commands :: proc(
 	viewport := vk.Viewport {
 		x        = 0.0,
 		y        = 0.0,
-		width    = f32(renderer.swapchain.extent.width),
-		height   = f32(renderer.swapchain.extent.height),
+		width    = f32(extent.width),
+		height   = f32(extent.height),
 		minDepth = 0.0,
 		maxDepth = 1.0,
 	}
@@ -971,11 +1118,11 @@ record_draw_commands :: proc(
 
 	scissor := vk.Rect2D {
 		offset = {0, 0},
-		extent = renderer.swapchain.extent,
+		extent = extent,
 	}
 	vk.CmdSetScissor(commands, 0, 1, &scissor)
 
-	constants := Push_Constants_Data {
+	constants := Forward_Data {
 		view_address      = frame_data.view.address,
 		lighting_address  = frame_data.lighting.address,
 		instances_address = frame_data.instances.address,
@@ -984,6 +1131,8 @@ record_draw_commands :: proc(
 	descriptor_sets := []vk.DescriptorSet {
 		textures_get_sampler_set(renderer.textures),
 		textures_get_texture_set(renderer.textures),
+		render_targets_get_sampler_set(renderer.render_targets),
+		render_targets_get_texture_set(renderer.render_targets),
 	}
 	vk.CmdBindDescriptorSets(
 		commands,
@@ -1004,7 +1153,7 @@ record_draw_commands :: proc(
 			vk.CmdBindPipeline(
 				commands,
 				.GRAPHICS,
-				pipelines_get_handle(&renderer.pipelines, batch.pipeline),
+				pipelines_get(&renderer.pipelines, batch.pipeline),
 			)
 			bound = batch.pipeline
 		}
@@ -1015,7 +1164,7 @@ record_draw_commands :: proc(
 		vk.CmdPushConstants(
 			commands,
 			renderer.pipelines.layout,
-			{.VERTEX, .FRAGMENT},
+			vk.ShaderStageFlags_ALL,
 			0,
 			size_of(constants),
 			&constants,
@@ -1045,35 +1194,117 @@ record_draw_commands :: proc(
 	vk.CmdEndRendering(commands)
 }
 
-record_image_barrier :: proc(cmd: vk.CommandBuffer, barrier: vk.ImageMemoryBarrier2) {
-	image_barrier := barrier
-	image_barrier.sType = .IMAGE_MEMORY_BARRIER_2
-	dependency_info := vk.DependencyInfo {
-		sType                   = .DEPENDENCY_INFO,
-		imageMemoryBarrierCount = 1,
-		pImageMemoryBarriers    = &image_barrier,
+record_tonemap_commands :: proc(
+	renderer: ^Renderer,
+	commands: vk.CommandBuffer,
+	frame_data: Frame_Data,
+) {
+	color_texture, color_ok := render_targets_get_texture(
+		&renderer.render_targets, 
+		renderer.swapchain_target,
+	)
+	if !color_ok {
+		return
 	}
-	vk.CmdPipelineBarrier2(cmd, &dependency_info)
-}
 
-@(require_results)
-create_depth_texture :: proc(r: ^Renderer) -> Texture_Error {
-	texture_destroy(&r.depth_texture, r.device)
+	color_attachment_info := vk.RenderingAttachmentInfo {
+		sType = .RENDERING_ATTACHMENT_INFO,
+		imageView = color_texture.full_view.handle,
+		imageLayout = .COLOR_ATTACHMENT_OPTIMAL,
+		storeOp = .STORE,
+		loadOp = .DONT_CARE,
+	}
 
-	depth_extent := vk.Extent3D{r.swapchain.extent.width, r.swapchain.extent.height, 1}
+	extent := vk.Extent2D {
+		width = color_texture.extent.width, 
+		height = color_texture.extent.height,
+	}
 
-	texture_init(
-		&r.depth_texture,
-		r.device,
-		type = .D2,
-		format = .D32_SFLOAT,
-		usage = {.DEPTH_STENCIL_ATTACHMENT},
-		extent = depth_extent,
-	) or_return
+	render_info := vk.RenderingInfo {
+		sType = .RENDERING_INFO,
+		renderArea = {offset = {0, 0}, extent = extent},
+		layerCount = 1,
+		colorAttachmentCount = 1,
+		pColorAttachments = &color_attachment_info,
+	}
 
-	return nil
-}
+	vk.CmdBeginRendering(commands, &render_info)
+	defer vk.CmdEndRendering(commands)
 
-destroy_depth_texture :: proc(r: ^Renderer) {
-	texture_destroy(&r.depth_texture, r.device)
+	viewport := vk.Viewport {
+		x        = 0.0,
+		y        = 0.0,
+		width    = f32(extent.width),
+		height   = f32(extent.height),
+		minDepth = 0.0,
+		maxDepth = 1.0,
+	}
+	vk.CmdSetViewport(commands, 0, 1, &viewport)
+
+	scissor := vk.Rect2D {
+		offset = {0, 0},
+		extent = extent,
+	}
+	vk.CmdSetScissor(commands, 0, 1, &scissor)
+
+	input_target, input_target_ok := render_targets_get_index(
+		&renderer.render_targets,
+		renderer.hdr_target,
+	)
+	if !input_target_ok {
+		return
+	}
+	constants := Tonemapping_Data{
+		input_target = input_target,
+		exposure = frame_data.exposure,
+	}
+	/*
+	switch op in frame_data.tonemapping {
+	case Clamp_Operator:
+		constants.operator_kind = .Clamp
+	case Agx_Operator:
+		constants.operator_kind = .Agx
+		constants.agx_look = op.look.? or_else AGX_BASIC_LOOK
+	case Reinhard_Operator:
+		constants.operator_kind = .Reinhard
+		constants.reinhard_white_point = op.white_point.? or_else math.INF_F32
+	case Reinhard_Luminance_Operator:
+		constants.operator_kind = .Reinhard_Luminance
+		constants.reinhard_white_point = op.white_point.? or_else math.INF_F32
+	}
+	*/
+
+	vk.CmdPushConstants(
+		commands,
+		renderer.pipelines.layout,
+		vk.ShaderStageFlags_ALL,
+		0,
+		size_of(constants),
+		&constants,
+	)
+
+	descriptor_sets := []vk.DescriptorSet {
+		textures_get_sampler_set(renderer.textures),
+		textures_get_texture_set(renderer.textures),
+		render_targets_get_sampler_set(renderer.render_targets),
+		render_targets_get_texture_set(renderer.render_targets),
+	}
+	vk.CmdBindDescriptorSets(
+		commands,
+		.GRAPHICS,
+		renderer.pipelines.layout,
+		0,
+		u32(len(descriptor_sets)),
+		raw_data(descriptor_sets),
+		0,
+		nil,
+	)
+
+	vk.CmdBindPipeline(
+		commands,
+		.GRAPHICS,
+		pipelines_get(&renderer.pipelines, renderer.tonemap_pipeline),
+	)
+
+	vk.CmdDraw(commands, 3, 1, 0, 0)
 }

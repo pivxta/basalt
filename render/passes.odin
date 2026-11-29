@@ -2,36 +2,47 @@ package brender
 import "base:runtime"
 import "core:log"
 
-Passes :: struct {
-	ctx:       Pass_Context,
-	kinds:     [dynamic]Pass_Kind,
-	table:     [dynamic][dynamic]Maybe(Graphics_Pipeline_Id),
-	allocator: runtime.Allocator,
+Material_Pass_Id :: distinct u32
+
+Fixed_Pass_Id :: distinct u32
+
+Fixed_Pass :: struct {
+	name:             string,
+	target:           Graphics_Target_Id,
+	raster_state:     Raster_State,
+	vertex_program:   Shader_Program_Id,
+	fragment_program: Maybe(Shader_Program_Id),
 }
 
-Pass_Kind_Id :: distinct u32
+Material_Pass :: struct {
+	name:       string,
+	target:     Graphics_Target_Id,
+	base_state: Raster_State,
+	select:     Material_Pass_Select_Proc,
+}
 
-Pass_Select_Proc :: #type proc(
+Material_Pass_Selection :: struct {
+	vertex_program:   Shader_Program_Id,
+	fragment_program: Maybe(Shader_Program_Id),
+	raster_state:     Raster_State,
+}
+
+Material_Pass_Select_Proc :: #type proc(
 	device: Device,
 	shaders: ^Shaders,
 	props: Material_Properties,
 	identifiers: Material_Identifiers,
 	base: Raster_State,
-) -> Maybe(Pass_Selection)
+) -> Maybe(Material_Pass_Selection)
 
-Pass_Kind :: struct {
-	name:       string,
-	target:     Graphics_Target_Id,
-	base_state: Raster_State,
-	select:     Pass_Select_Proc,
+Passes :: struct {
+	ctx:             Pass_Context,
+	material_passes: [dynamic]Material_Pass,
+	material_table:  [dynamic][dynamic]Maybe(Graphics_Pipeline_Id),
+	allocator:       runtime.Allocator,
 }
 
-Pass_Selection :: struct {
-	vertex:       Shader_Program_Id,
-	fragment:     Maybe(Shader_Program_Id),
-	raster_state: Raster_State,
-}
-
+@(private = "file")
 Pass_Context :: struct {
 	shaders:   ^Shaders,
 	pipelines: ^Pipelines,
@@ -46,61 +57,69 @@ passes_init :: proc(
 	allocator := context.allocator,
 ) {
 	passes.allocator = allocator
-	passes.kinds = make([dynamic]Pass_Kind, allocator)
-	passes.table = make([dynamic][dynamic]Maybe(Graphics_Pipeline_Id), allocator)
+	passes.material_passes = make([dynamic]Material_Pass, allocator)
+	passes.material_table = make([dynamic][dynamic]Maybe(Graphics_Pipeline_Id), allocator)
 	passes.ctx = {shaders, pipelines, materials}
 }
 
 passes_destroy :: proc(passes: ^Passes) {
-	for row in passes.table {
+	for row in passes.material_table {
 		delete(row)
 	}
-	delete(passes.table)
-	delete(passes.kinds)
+	delete(passes.material_table)
+	delete(passes.material_passes)
 }
 
-passes_add_kind :: proc(passes: ^Passes, device: Device, kind: Pass_Kind) -> Pass_Kind_Id {
-	kind_id := Pass_Kind_Id(len(passes.kinds))
-	append(&passes.kinds, kind)
+passes_add_material_pass :: proc(
+	passes: ^Passes, 
+	device: Device, 
+	kind: Material_Pass,
+) -> Material_Pass_Id {
+	pass_id := Material_Pass_Id(len(passes.material_passes))
+	append(&passes.material_passes, kind)
 
 	columns := materials_get_variant_count(passes.ctx.materials^)
 	row := make([dynamic]Maybe(Graphics_Pipeline_Id), columns, passes.allocator)
 	for &entry, variant in row {
-		entry = select_pipeline(passes, device, kind_id, Material_Variant_Id(variant))
+		entry = select_material_pipeline(passes, device, pass_id, Material_Variant_Id(variant))
 	}
-	append(&passes.table, row)
-	return kind_id
+	append(&passes.material_table, row)
+	return pass_id
 }
 
-passes_add_variant :: proc(passes: ^Passes, device: Device, variant: Material_Variant_Id) {
-	for &row, kind in passes.table {
+passes_add_material_variant :: proc(
+	passes: ^Passes, 
+	device: Device, 
+	variant: Material_Variant_Id,
+) {
+	for &row, pass in passes.material_table {
 		assert(int(variant) == len(row), "Variants must be added in order")
-		append(&row, select_pipeline(passes, device, Pass_Kind_Id(kind), variant))
+		append(&row, select_material_pipeline(passes, device, Material_Pass_Id(pass), variant))
 	}
 }
 
-passes_get_pipeline :: proc(
+passes_get_material_pipeline :: proc(
 	passes: Passes,
-	kind: Pass_Kind_Id,
+	kind: Material_Pass_Id,
 	variant: Material_Variant_Id,
 ) -> Maybe(Graphics_Pipeline_Id) {
-	return passes.table[kind][variant]
+	return passes.material_table[kind][variant]
 }
 
 @(private = "file")
-select_pipeline :: proc(
+select_material_pipeline :: proc(
 	passes: ^Passes,
 	device: Device,
-	kind_id: Pass_Kind_Id,
+	pass_id: Material_Pass_Id,
 	variant_id: Material_Variant_Id,
 ) -> Maybe(Graphics_Pipeline_Id) {
-	kind := passes.kinds[kind_id]
+	pass := passes.material_passes[pass_id]
 	shaders := passes.ctx.shaders
 	pipelines := passes.ctx.pipelines
 	materials := passes.ctx.materials
 	variant := materials_get_variant(materials^, variant_id)
 	identifiers := materials_get_identifiers(materials^, variant.type)
-	selection, ok := kind.select(device, shaders, variant.props, identifiers, kind.base_state).?
+	selection, ok := pass.select(device, shaders, variant.props, identifiers, pass.base_state).?
 	if !ok {
 		return nil
 	}
@@ -110,16 +129,16 @@ select_pipeline :: proc(
 		device,
 		shaders^,
 		{
-			target = kind.target,
-			vertex = selection.vertex,
-			fragment = selection.fragment,
+			target = pass.target,
+			vertex_program = selection.vertex_program,
+			fragment_program = selection.fragment_program,
 			raster_state = selection.raster_state,
 		},
 	)
 	if result != .SUCCESS {
 		log.errorf(
 			"Pass '%s': pipeline for material type '%s' failed: %v",
-			kind.name,
+			pass.name,
 			identifiers.type_name,
 			result,
 		)

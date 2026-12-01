@@ -119,6 +119,7 @@ Tonemapping_Kind :: enum u32 {
 	Agx,
 	Reinhard,
 	Reinhard_Luminance,
+	Pbr_Neutral,
 	Clamp,
 }
 
@@ -129,6 +130,8 @@ Tonemapping_Constants :: struct {
 	reinhard_k:           f32,
 	exposure:             f32,
 	encode_srgb:          b32,
+	dither_enabled:       b32,
+	dither_levels:        f32,
 }
 
 Frame_Data :: struct {
@@ -1258,11 +1261,15 @@ record_tonemap_commands :: proc(
 	constants := Tonemapping_Constants{
 		input_target = input_target,
 		exposure = frame_data.exposure,
-		encode_srgb = !format_is_srgb(renderer.swapchain.format),
+		encode_srgb = !format_is_srgb(color_texture.format),
+		dither_enabled = b32(format_is_quantized(color_texture.format)),
+		dither_levels = f32(format_quantization_levels(color_texture.format)),
 	}
 	switch op in frame_data.tonemapping {
 	case No_Tonemapping:
 		constants.kind = .Clamp
+	case Pbr_Neutral_Tonemapping:
+		constants.kind = .Pbr_Neutral
 	case Agx_Tonemapping:
 		constants.kind = .Agx
 		constants.agx_look = op.look.? or_else AGX_BASIC_LOOK

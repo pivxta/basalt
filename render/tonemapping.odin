@@ -4,10 +4,13 @@ Tonemapping :: union #no_nil {
 	Agx_Tonemapping,
 	Reinhard_Tonemapping,
 	Reinhard_Luminance_Tonemapping,
+	Pbr_Neutral_Tonemapping,
 	No_Tonemapping,
 }
 
 No_Tonemapping :: struct {}
+
+Pbr_Neutral_Tonemapping :: struct {}
 
 Agx_Tonemapping :: struct {
 	look: Maybe(Agx_Look),	

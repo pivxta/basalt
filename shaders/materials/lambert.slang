@@ -20,13 +20,13 @@ public struct LambertMaterial: Material {
 
     static Tuple<SurfaceOutput, LambertBrdf> Sample(uint64_t paramsAddress, SurfaceInput input) {
         let params = *(Params*)paramsAddress;
-        let sampler = params.sampler.GetResource();
+        let sampler = params.sampler.GetResourceNonUniform();
 
         var baseColor = params.baseColorFactor;
         if ((params.flags & HAS_BASE_COLOR_TEXTURE) != 0) {
             baseColor *= params
                 .baseColorTexture
-                .GetResource()
+                .GetResourceNonUniform()
                 .Sample(sampler, input.texCoords); 
         }
 
@@ -37,7 +37,7 @@ public struct LambertMaterial: Material {
         if ((params.flags & HAS_NORMAL_MAP) != 0) {
             let sampledNormal = params
                 .normalMap
-                .GetResource()
+                .GetResourceNonUniform()
                 .Sample(sampler, input.texCoords).xyz;
             localNormal = 2.0 * sampledNormal - 1.0;
         }

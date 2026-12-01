@@ -436,6 +436,50 @@ format_is_srgb :: proc(format: vk.Format) -> bool {
 	return false
 }
 
+format_quantization_levels :: proc(format: vk.Format) -> int {
+	#partial switch format {
+	case .R4G4B4A4_UNORM_PACK16,
+	     .B4G4R4A4_UNORM_PACK16:
+		return 15
+
+	case .R5G5B5A1_UNORM_PACK16,
+	     .B5G5R5A1_UNORM_PACK16,
+	     .A1R5G5B5_UNORM_PACK16:
+		return 31
+
+	case .R8_UNORM,
+	     .R8_SRGB,
+	     .R8G8_UNORM,
+	     .R8G8_SRGB,
+	     .R8G8B8_UNORM,
+	     .R8G8B8_SRGB,
+	     .B8G8R8_UNORM,
+	     .B8G8R8_SRGB,
+	     .R8G8B8A8_UNORM,
+	     .R8G8B8A8_SRGB,
+	     .B8G8R8A8_UNORM,
+	     .B8G8R8A8_SRGB,
+	     .A8B8G8R8_UNORM_PACK32,
+	     .A8B8G8R8_SRGB_PACK32:
+		return 255
+
+	case .A2R10G10B10_UNORM_PACK32,
+	     .A2B10G10R10_UNORM_PACK32:
+		return 1023
+
+	case .R16_UNORM,
+	     .R16G16_UNORM,
+	     .R16G16B16_UNORM,
+	     .R16G16B16A16_UNORM:
+		return 65535
+	}
+	return 0
+}
+
+format_is_quantized :: proc(format: vk.Format) -> bool {
+	return format_quantization_levels(format) != 0
+}
+
 @(require_results)
 buffer_init :: proc(
 	buffer: ^Buffer,

@@ -17,11 +17,13 @@ public struct UnlitMaterial: Material {
 
     static Tuple<SurfaceOutput, UnlitBrdf> Sample(uint64_t paramsAddress, SurfaceInput input) {
         let params = *(Params*)paramsAddress;
-        let sampler = params.sampler.GetResource();
+        let sampler = params.sampler.GetResourceNonUniform();
     
         var emission = params.colorFactor;
         if ((params.flags & HAS_COLOR_TEXTURE) != 0) {
-            emission *= params.color.GetResource().Sample(sampler, input.texCoords).rgb; 
+            emission *= params.color
+                .GetResourceNonUniform()
+                .Sample(sampler, input.texCoords).rgb; 
         }
 
         SurfaceOutput surfaceOut = {};

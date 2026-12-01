@@ -134,7 +134,8 @@ main :: proc() {
 		world,
 		bmath.TRANSFORM_IDENTITY,
 		brender.Camera{},
-		brender.Clear_Color{{0.3, 0.6, 1.0, 1.0}},
+		brender.Clear_Color({0.3, 0.6, 1.0, 1.0}), 
+		brender.Tonemapping(brender.Agx_Tonemapping{}),
 		Fly_Camera{},
 	)
 	becs.spawn(world, brender.Ambient_Light{color = {0.3, 0.6, 1.0}, illuminance = 1.0})

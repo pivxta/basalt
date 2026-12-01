@@ -1,27 +1,23 @@
 package brender
 
-Tonemapping :: struct {
-	operator: Tonemapping_Operator,
+Tonemapping :: union #no_nil {
+	Agx_Tonemapping,
+	Reinhard_Tonemapping,
+	Reinhard_Luminance_Tonemapping,
+	No_Tonemapping,
 }
 
-Tonemapping_Operator :: union #no_nil {
-	Agx_Operator,
-	Reinhard_Operator,
-	Reinhard_Luminance_Operator,
-	Clamp_Operator,
-}
+No_Tonemapping :: struct {}
 
-Clamp_Operator :: struct {}
-
-Agx_Operator :: struct {
+Agx_Tonemapping :: struct {
 	look: Maybe(Agx_Look),	
 }
 
-Reinhard_Operator :: struct {
+Reinhard_Tonemapping :: struct {
 	white_point: Maybe(f32),
 }
 
-Reinhard_Luminance_Operator :: struct {
+Reinhard_Luminance_Tonemapping :: struct {
 	white_point: Maybe(f32),
 }
 
@@ -51,16 +47,4 @@ AGX_GOLDEN_LOOK :: Agx_Look {
 	offset = [3]f32 {0.0, 0.0, 0.0},
 	power =  [3]f32 {0.8, 0.8, 0.8},
 	saturation = 0.8,
-}
-
-make_agx_tonemapping :: proc(look: Maybe(Agx_Look) = nil) -> Tonemapping {
-	return {operator = Agx_Operator{look}}
-}
-
-make_reinhard_tonemapping :: proc(white_point: Maybe(f32) = nil) -> Tonemapping {
-	return {operator = Reinhard_Operator{white_point}}	
-}
-
-make_reinhard_luminance_tonemapping :: proc(white_point: Maybe(f32) = nil) -> Tonemapping {
-	return {operator = Reinhard_Luminance_Operator{white_point}}	
 }

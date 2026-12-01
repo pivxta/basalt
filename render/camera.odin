@@ -1,9 +1,7 @@
 package brender
 import bmath "../math"
 
-Clear_Color :: struct {
-	color: [4]f32,
-}
+Clear_Color :: distinct [4]f32
 
 Exposure :: struct {
 	compensation_ev: f32,

@@ -400,6 +400,42 @@ format_aspect_mask :: proc(format: vk.Format) -> vk.ImageAspectFlags {
 	}
 }
 
+format_is_srgb :: proc(format: vk.Format) -> bool {
+	#partial switch format {
+	case .R8_SRGB,
+	     .R8G8_SRGB,
+	     .R8G8B8_SRGB,
+	     .B8G8R8_SRGB,
+	     .R8G8B8A8_SRGB,
+	     .B8G8R8A8_SRGB,
+	     .A8B8G8R8_SRGB_PACK32,
+	     .BC1_RGB_SRGB_BLOCK,
+	     .BC1_RGBA_SRGB_BLOCK,
+	     .BC2_SRGB_BLOCK,
+	     .BC3_SRGB_BLOCK,
+	     .BC7_SRGB_BLOCK,
+	     .ETC2_R8G8B8_SRGB_BLOCK,
+	     .ETC2_R8G8B8A1_SRGB_BLOCK,
+	     .ETC2_R8G8B8A8_SRGB_BLOCK,
+	     .ASTC_4x4_SRGB_BLOCK,
+	     .ASTC_5x4_SRGB_BLOCK,
+	     .ASTC_5x5_SRGB_BLOCK,
+	     .ASTC_6x5_SRGB_BLOCK,
+	     .ASTC_6x6_SRGB_BLOCK,
+	     .ASTC_8x5_SRGB_BLOCK,
+	     .ASTC_8x6_SRGB_BLOCK,
+	     .ASTC_8x8_SRGB_BLOCK,
+	     .ASTC_10x5_SRGB_BLOCK,
+	     .ASTC_10x6_SRGB_BLOCK,
+	     .ASTC_10x8_SRGB_BLOCK,
+	     .ASTC_10x10_SRGB_BLOCK,
+	     .ASTC_12x10_SRGB_BLOCK,
+	     .ASTC_12x12_SRGB_BLOCK:
+		return true
+	}
+	return false
+}
+
 @(require_results)
 buffer_init :: proc(
 	buffer: ^Buffer,

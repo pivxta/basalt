@@ -1,11 +1,11 @@
 package brender
 import becs "../ecs"
-import "core:math"
 import bimage "../image"
 import bmath "../math"
 import bmesh "../mesh"
 import bwindow "../window"
 import "base:runtime"
+import "core:math"
 import "core:log"
 import "core:mem"
 import "core:mem/virtual"
@@ -108,30 +108,31 @@ Lighting_Data :: struct {
 	dir_light_count:      u32,
 }
 
-Forward_Data :: struct {
+Forward_Constants :: struct {
 	view_address:      Device_Address,
 	draws_address:     Device_Address,
 	instances_address: Device_Address,
 	lighting_address:  Device_Address,
 }
 
-Tonemapping_Operator_Kind :: enum u32 {
+Tonemapping_Kind :: enum u32 {
 	Agx,
 	Reinhard,
 	Reinhard_Luminance,
 	Clamp,
 }
 
-Tonemapping_Data :: struct {
+Tonemapping_Constants :: struct {
 	input_target:         Render_Target_Index,
-	operator_kind:        Tonemapping_Operator_Kind,
+	kind:                 Tonemapping_Kind,
 	agx_look:             Agx_Look,
-	reinhard_white_point: f32,
+	reinhard_k:           f32,
 	exposure:             f32,
+	encode_srgb:          b32,
 }
 
 Frame_Data :: struct {
-	tonemapping:          Tonemapping_Operator,
+	tonemapping:          Tonemapping,
 	exposure:             f32,
 	clear_color:          [4]f32,
 	view:                 Scratch_Subbuffer(View_Data),
@@ -808,14 +809,14 @@ write_frame_data :: proc(
 
 	tonemapping, tonemapping_found := becs.get_component(world, camera_entity, Tonemapping)
 	if tonemapping_found {
-		data.tonemapping = tonemapping.operator
+		data.tonemapping = tonemapping^
 	} else {
 		data.tonemapping = {}
 	}
 
 	clear_color, clear_color_found := becs.get_component(world, camera_entity, Clear_Color)
 	if clear_color_found {
-		data.clear_color = clear_color.color
+		data.clear_color = ([4]f32)(clear_color^)
 	} else {
 		data.clear_color = [4]f32{0.1, 0.1, 0.1, 1.0}
 	}
@@ -1122,7 +1123,7 @@ record_forward_commands :: proc(
 	}
 	vk.CmdSetScissor(commands, 0, 1, &scissor)
 
-	constants := Forward_Data {
+	constants := Forward_Constants {
 		view_address      = frame_data.view.address,
 		lighting_address  = frame_data.lighting.address,
 		instances_address = frame_data.instances.address,
@@ -1254,25 +1255,26 @@ record_tonemap_commands :: proc(
 	if !input_target_ok {
 		return
 	}
-	constants := Tonemapping_Data{
+	constants := Tonemapping_Constants{
 		input_target = input_target,
 		exposure = frame_data.exposure,
+		encode_srgb = !format_is_srgb(renderer.swapchain.format),
 	}
-	/*
 	switch op in frame_data.tonemapping {
-	case Clamp_Operator:
-		constants.operator_kind = .Clamp
-	case Agx_Operator:
-		constants.operator_kind = .Agx
+	case No_Tonemapping:
+		constants.kind = .Clamp
+	case Agx_Tonemapping:
+		constants.kind = .Agx
 		constants.agx_look = op.look.? or_else AGX_BASIC_LOOK
-	case Reinhard_Operator:
-		constants.operator_kind = .Reinhard
-		constants.reinhard_white_point = op.white_point.? or_else math.INF_F32
-	case Reinhard_Luminance_Operator:
-		constants.operator_kind = .Reinhard_Luminance
-		constants.reinhard_white_point = op.white_point.? or_else math.INF_F32
+	case Reinhard_Tonemapping:
+		white_point := op.white_point.? or_else math.INF_F32
+		constants.kind = .Reinhard
+		constants.reinhard_k = 1 / (white_point * white_point)
+	case Reinhard_Luminance_Tonemapping:
+		white_point := op.white_point.? or_else math.INF_F32
+		constants.kind = .Reinhard_Luminance
+		constants.reinhard_k = 1 / (white_point * white_point)
 	}
-	*/
 
 	vk.CmdPushConstants(
 		commands,

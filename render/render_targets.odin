@@ -386,9 +386,13 @@ create_owned :: proc(
 	target: Owned_Render_Target, 
 	err: Texture_Error,
 ) {
-	assert(targets.swapchain_extent != {0, 0})
+	if _, is_relative := desc.size_policy.(Swapchain_Relative_Size_Policy); is_relative {
+		assert(targets.swapchain_extent != {0, 0})
+	}
 
 	texture: Texture
+	mip_levels := u32(desc.mip_levels.? or_else 1)
+	array_layers := u32(desc.array_layers.? or_else 1)
 	texture_init(
 		&texture,
 		device,
@@ -396,10 +400,13 @@ create_owned :: proc(
 		format = desc.format,
 		usage = desc.usage | target_required_usage(desc.format),
 		extent = target_extent(desc.size_policy, targets.swapchain_extent),
-		mip_levels = u32(desc.mip_levels.? or_else 1),
-		array_layers = u32(desc.array_layers.? or_else 1),
+		mip_levels = mip_levels,
+		array_layers = array_layers,
 		samples = desc.samples.? or_else {._1},
 	) or_return
+
+	assert(texture.mip_levels == mip_levels)
+	assert(texture.array_layers == array_layers)
 
 	handle, ok := bindless_add(&targets.textures, device, texture)
 	if !ok {

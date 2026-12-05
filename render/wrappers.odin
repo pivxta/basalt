@@ -438,13 +438,10 @@ format_is_srgb :: proc(format: vk.Format) -> bool {
 
 format_quantization_levels :: proc(format: vk.Format) -> int {
 	#partial switch format {
-	case .R4G4B4A4_UNORM_PACK16,
-	     .B4G4R4A4_UNORM_PACK16:
+	case .R4G4B4A4_UNORM_PACK16, .B4G4R4A4_UNORM_PACK16:
 		return 15
 
-	case .R5G5B5A1_UNORM_PACK16,
-	     .B5G5R5A1_UNORM_PACK16,
-	     .A1R5G5B5_UNORM_PACK16:
+	case .R5G5B5A1_UNORM_PACK16, .B5G5R5A1_UNORM_PACK16, .A1R5G5B5_UNORM_PACK16:
 		return 31
 
 	case .R8_UNORM,
@@ -463,14 +460,10 @@ format_quantization_levels :: proc(format: vk.Format) -> int {
 	     .A8B8G8R8_SRGB_PACK32:
 		return 255
 
-	case .A2R10G10B10_UNORM_PACK32,
-	     .A2B10G10R10_UNORM_PACK32:
+	case .A2R10G10B10_UNORM_PACK32, .A2B10G10R10_UNORM_PACK32:
 		return 1023
 
-	case .R16_UNORM,
-	     .R16G16_UNORM,
-	     .R16G16B16_UNORM,
-	     .R16G16B16A16_UNORM:
+	case .R16_UNORM, .R16G16_UNORM, .R16G16B16_UNORM, .R16G16B16A16_UNORM:
 		return 65535
 	}
 	return 0

@@ -15,4 +15,3 @@ Directional_Light :: struct {
 	illuminance: f32,
 	color:       [3]f32,
 }
-

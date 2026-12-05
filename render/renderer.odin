@@ -5,8 +5,8 @@ import bmath "../math"
 import bmesh "../mesh"
 import bwindow "../window"
 import "base:runtime"
-import "core:math"
 import "core:log"
+import "core:math"
 import "core:mem"
 import "core:mem/virtual"
 import "core:sort"
@@ -36,7 +36,6 @@ Renderer :: struct {
 	pipelines:        Pipelines,
 	passes:           Passes,
 	render_targets:   Render_Targets,
-
 	arena:            virtual.Arena,
 	forward_pass:     Material_Pass_Id,
 	forward_target:   Graphics_Target_Id,
@@ -124,14 +123,14 @@ Tonemapping_Kind :: enum u32 {
 }
 
 Tonemapping_Constants :: struct {
-	input_target:         Render_Target_Index,
-	kind:                 Tonemapping_Kind,
-	agx_look:             Agx_Look,
-	reinhard_k:           f32,
-	exposure:             f32,
-	encode_srgb:          b32,
-	dither_enabled:       b32,
-	dither_levels:        f32,
+	input_target:   Render_Target_Index,
+	kind:           Tonemapping_Kind,
+	agx_look:       Agx_Look,
+	reinhard_k:     f32,
+	exposure:       f32,
+	encode_srgb:    b32,
+	dither_enabled: b32,
+	dither_levels:  f32,
 }
 
 Frame_Data :: struct {
@@ -223,8 +222,8 @@ init_renderer :: proc(renderer: ^Renderer, window: ^bwindow.Window) -> Error {
 	) or_return
 
 	render_targets_init(
-		&renderer.render_targets, 
-		renderer.device, 
+		&renderer.render_targets,
+		renderer.device,
 		RENDER_TARGETS_CAPACITY,
 	) or_return
 
@@ -246,7 +245,7 @@ setup_renderer :: proc(renderer: ^Renderer) -> Error {
 	swapchain_configure(&renderer.swapchain, renderer.device, renderer.surface) or_return
 
 	render_targets_resize_swapchain(
-		&renderer.render_targets, 
+		&renderer.render_targets,
 		renderer.device,
 		renderer.frame_ring,
 		renderer.swapchain.extent,
@@ -258,11 +257,7 @@ setup_renderer :: proc(renderer: ^Renderer) -> Error {
 
 	renderer.forward_target = pipelines_add_target(
 		&renderer.pipelines,
-		Attachment_Formats {
-			color = {.R16G16B16A16_SFLOAT}, 
-			depth = .D32_SFLOAT, 
-			samples = ._1,
-		},
+		Attachment_Formats{color = {.R16G16B16A16_SFLOAT}, depth = .D32_SFLOAT, samples = ._1},
 	)
 
 	renderer.forward_pass = add_material_pass(
@@ -277,10 +272,7 @@ setup_renderer :: proc(renderer: ^Renderer) -> Error {
 
 	renderer.tonemap_target = pipelines_add_target(
 		&renderer.pipelines,
-		Attachment_Formats {
-			color = {renderer.swapchain.format},
-			samples = ._1,
-		},
+		Attachment_Formats{color = {renderer.swapchain.format}, samples = ._1},
 	)
 
 	tonemap_vertex := shaders_get_program(
@@ -307,10 +299,7 @@ setup_renderer :: proc(renderer: ^Renderer) -> Error {
 			target = renderer.tonemap_target,
 			vertex_program = tonemap_vertex,
 			fragment_program = tonemap_fragment,
-			raster_state = Raster_State {
-				cull_mode = .None,
-				blend_mode = .Opaque,
-			},
+			raster_state = Raster_State{cull_mode = .None, blend_mode = .Opaque},
 		},
 	) or_return
 
@@ -376,11 +365,11 @@ reserve_render_target :: proc(renderer: ^Renderer) -> Render_Target_Handle {
 
 @(require_results)
 add_render_target :: proc(
-	renderer: ^Renderer, 
+	renderer: ^Renderer,
 	desc: Render_Target_Desc,
- 	location := #caller_location,
+	location := #caller_location,
 ) -> (
-	handle: Render_Target_Handle, 
+	handle: Render_Target_Handle,
 	err: Render_Target_Error,
 ) {
 	assert(renderer != nil)
@@ -401,7 +390,7 @@ replace_render_target :: proc(
 ) -> Render_Target_Error {
 	assert(renderer != nil)
 	if err := render_targets_replace(
-		&renderer.render_targets, 
+		&renderer.render_targets,
 		renderer.device,
 		renderer.frame_ring,
 		handle,
@@ -654,6 +643,8 @@ forward_select :: proc(
 
 @(require_results)
 draw :: proc(renderer: ^Renderer, world: ^becs.World) -> Error {
+	assert(world.active_queries == 0)
+
 	if !surface_is_ready(renderer.surface) {
 		return nil
 	}
@@ -750,8 +741,8 @@ reconfigure_targets :: proc(r: ^Renderer) -> Error {
 	old_format := r.swapchain.format
 	swapchain_configure(&r.swapchain, r.device, r.surface) or_return
 	render_targets_resize_swapchain(
-		&r.render_targets, 
-		r.device, 
+		&r.render_targets,
+		r.device,
 		r.frame_ring,
 		r.swapchain.extent,
 	) or_return
@@ -1013,49 +1004,53 @@ record_commands :: proc(
 	frame_data: Frame_Data,
 	swapchain_texture: Swapchain_Texture,
 ) {
-	usage_batch := usage_batch_make()
-
 	render_targets_bind(
-		&renderer.render_targets, 
+		&renderer.render_targets,
 		renderer.swapchain_target,
 		swapchain_texture.texture^,
 		RENDER_TARGET_STATE_SWAPCHAIN_ACQUIRED,
 	)
 
-	usage_batch_add(
-		&usage_batch,
-		renderer.depth_target,
-		{RENDER_TARGET_USAGE_DEPTH_ATTACHMENT_DISCARD},
+	render_targets_use(
+		&renderer.render_targets,
+		commands,
+		Render_Target_Usage {
+			target = renderer.depth_target,
+			state = RENDER_TARGET_STATE_DEPTH_ATTACHMENT,
+			discard = true,
+		},
+		Render_Target_Usage {
+			target = renderer.hdr_target,
+			state = RENDER_TARGET_STATE_COLOR_ATTACHMENT,
+			discard = true,
+		},
 	)
-	usage_batch_add(
-		&usage_batch,
-		renderer.hdr_target,
-		{RENDER_TARGET_USAGE_COLOR_ATTACHMENT_DISCARD},
-	)
-	usage_batch_flush(&usage_batch, &renderer.render_targets, commands)
 
 	record_forward_commands(renderer, commands, frame_data)
 
-	usage_batch_add(
-		&usage_batch,
-		renderer.hdr_target,
-		{RENDER_TARGET_USAGE_FRAGMENT_SHADER_READ},
+	render_targets_use(
+		&renderer.render_targets,
+		commands,
+		Render_Target_Usage {
+			target = renderer.hdr_target, 
+			state = RENDER_TARGET_STATE_FRAGMENT_SHADER_READ,
+		},
+		Render_Target_Usage {
+			target = renderer.swapchain_target,
+			state = RENDER_TARGET_STATE_COLOR_ATTACHMENT,
+			discard = true,
+		},
 	)
-	usage_batch_add(
-		&usage_batch,
-		renderer.swapchain_target,
-		{RENDER_TARGET_USAGE_COLOR_ATTACHMENT_DISCARD},
-	)
-	usage_batch_flush(&usage_batch, &renderer.render_targets, commands)
 
 	record_tonemap_commands(renderer, commands, frame_data)
 
-	usage_batch_add_immediate(
-		&usage_batch,
+	render_targets_use(
 		&renderer.render_targets,
 		commands,
-		renderer.swapchain_target,
-		{RENDER_TARGET_USAGE_PRESENT},
+		Render_Target_Usage {
+			target = renderer.swapchain_target, 
+			state = RENDER_TARGET_STATE_PRESENT,
+		},
 	)
 }
 
@@ -1065,11 +1060,11 @@ record_forward_commands :: proc(
 	frame_data: Frame_Data,
 ) {
 	color_texture, color_ok := render_targets_get_texture(
-		&renderer.render_targets, 
+		&renderer.render_targets,
 		renderer.hdr_target,
 	)
 	depth_texture, depth_ok := render_targets_get_texture(
-		&renderer.render_targets, 
+		&renderer.render_targets,
 		renderer.depth_target,
 	)
 	if !color_ok || !depth_ok {
@@ -1095,7 +1090,7 @@ record_forward_commands :: proc(
 	}
 
 	extent := vk.Extent2D {
-		width = color_texture.extent.width, 
+		width  = color_texture.extent.width,
 		height = color_texture.extent.height,
 	}
 
@@ -1204,7 +1199,7 @@ record_tonemap_commands :: proc(
 	frame_data: Frame_Data,
 ) {
 	color_texture, color_ok := render_targets_get_texture(
-		&renderer.render_targets, 
+		&renderer.render_targets,
 		renderer.swapchain_target,
 	)
 	if !color_ok {
@@ -1212,15 +1207,15 @@ record_tonemap_commands :: proc(
 	}
 
 	color_attachment_info := vk.RenderingAttachmentInfo {
-		sType = .RENDERING_ATTACHMENT_INFO,
-		imageView = color_texture.full_view.handle,
+		sType       = .RENDERING_ATTACHMENT_INFO,
+		imageView   = color_texture.full_view.handle,
 		imageLayout = .COLOR_ATTACHMENT_OPTIMAL,
-		storeOp = .STORE,
-		loadOp = .DONT_CARE,
+		storeOp     = .STORE,
+		loadOp      = .DONT_CARE,
 	}
 
 	extent := vk.Extent2D {
-		width = color_texture.extent.width, 
+		width  = color_texture.extent.width,
 		height = color_texture.extent.height,
 	}
 
@@ -1258,15 +1253,15 @@ record_tonemap_commands :: proc(
 	if !input_target_ok {
 		return
 	}
-	constants := Tonemapping_Constants{
-		input_target = input_target,
-		exposure = frame_data.exposure,
-		encode_srgb = !format_is_srgb(color_texture.format),
+	constants := Tonemapping_Constants {
+		input_target   = input_target,
+		exposure       = frame_data.exposure,
+		encode_srgb    = !format_is_srgb(color_texture.format),
 		dither_enabled = b32(format_is_quantized(color_texture.format)),
-		dither_levels = f32(format_quantization_levels(color_texture.format)),
+		dither_levels  = f32(format_quantization_levels(color_texture.format)),
 	}
 	switch op in frame_data.tonemapping {
-	case No_Tonemapping:
+	case Clamp_Tonemapping:
 		constants.kind = .Clamp
 	case Pbr_Neutral_Tonemapping:
 		constants.kind = .Pbr_Neutral

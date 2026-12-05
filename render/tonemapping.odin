@@ -5,15 +5,15 @@ Tonemapping :: union #no_nil {
 	Reinhard_Tonemapping,
 	Reinhard_Luminance_Tonemapping,
 	Pbr_Neutral_Tonemapping,
-	No_Tonemapping,
+	Clamp_Tonemapping,
 }
 
-No_Tonemapping :: struct {}
+Clamp_Tonemapping :: struct {}
 
 Pbr_Neutral_Tonemapping :: struct {}
 
 Agx_Tonemapping :: struct {
-	look: Maybe(Agx_Look),	
+	look: Maybe(Agx_Look),
 }
 
 Reinhard_Tonemapping :: struct {
@@ -32,22 +32,22 @@ Agx_Look :: struct {
 }
 
 AGX_BASIC_LOOK :: Agx_Look {
-	slope =  [3]f32 {1.0, 1.0, 1.0},
-	offset = [3]f32 {0.0, 0.0, 0.0},
-	power =  [3]f32 {1.0, 1.0, 1.0},
+	slope      = [3]f32{1.0, 1.0, 1.0},
+	offset     = [3]f32{0.0, 0.0, 0.0},
+	power      = [3]f32{1.0, 1.0, 1.0},
 	saturation = 1.0,
 }
 
 AGX_PUNCHY_LOOK :: Agx_Look {
-	slope =  [3]f32 {1.0, 1.0, 1.0},
-	offset = [3]f32 {0.0, 0.0, 0.0},
-	power =  [3]f32 {1.35, 1.35, 1.35},
+	slope      = [3]f32{1.0, 1.0, 1.0},
+	offset     = [3]f32{0.0, 0.0, 0.0},
+	power      = [3]f32{1.35, 1.35, 1.35},
 	saturation = 1.4,
 }
 
 AGX_GOLDEN_LOOK :: Agx_Look {
-	slope =  [3]f32 {1.0, 0.9, 0.5},
-	offset = [3]f32 {0.0, 0.0, 0.0},
-	power =  [3]f32 {0.8, 0.8, 0.8},
+	slope      = [3]f32{1.0, 0.9, 0.5},
+	offset     = [3]f32{0.0, 0.0, 0.0},
+	power      = [3]f32{0.8, 0.8, 0.8},
 	saturation = 0.8,
 }

@@ -16,6 +16,8 @@ get_world_to_clip_matrix :: proc(
 	transform: bmath.Transform,
 	width, height: int,
 ) -> matrix[4, 4]f32 {
-	return bmath.get_view_to_clip_matrix(camera.projection, width, height) *
-		   bmath.transform_to_view_matrix(transform)
+	return(
+		bmath.get_view_to_clip_matrix(camera.projection, width, height) *
+		bmath.transform_to_view_matrix(transform) \
+	)
 }

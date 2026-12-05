@@ -71,8 +71,8 @@ passes_destroy :: proc(passes: ^Passes) {
 }
 
 passes_add_material_pass :: proc(
-	passes: ^Passes, 
-	device: Device, 
+	passes: ^Passes,
+	device: Device,
 	kind: Material_Pass,
 ) -> Material_Pass_Id {
 	pass_id := Material_Pass_Id(len(passes.material_passes))
@@ -88,8 +88,8 @@ passes_add_material_pass :: proc(
 }
 
 passes_add_material_variant :: proc(
-	passes: ^Passes, 
-	device: Device, 
+	passes: ^Passes,
+	device: Device,
 	variant: Material_Variant_Id,
 ) {
 	for &row, pass in passes.material_table {

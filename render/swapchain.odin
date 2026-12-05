@@ -1,7 +1,7 @@
 package brender
 import bwindow "../window"
-import "core:log"
 import "base:runtime"
+import "core:log"
 import vk "vendor:vulkan"
 
 Swapchain :: struct {
@@ -217,13 +217,13 @@ create_swapchain_semaphores :: proc(swapchain: ^Swapchain, device: Device) -> vk
 pick_format :: proc(formats: []vk.SurfaceFormatKHR) -> vk.SurfaceFormatKHR {
 	for format in formats {
 		if (format.format == .B8G8R8A8_SRGB || format.format == .R8G8B8A8_SRGB) &&
-		    format.colorSpace == .SRGB_NONLINEAR {
+		   format.colorSpace == .SRGB_NONLINEAR {
 			return format
 		}
 	}
 	for format in formats {
 		if (format.format == .B8G8R8A8_UNORM || format.format == .R8G8B8A8_SRGB) &&
-		    format.colorSpace == .SRGB_NONLINEAR {
+		   format.colorSpace == .SRGB_NONLINEAR {
 			return format
 		}
 	}

@@ -134,7 +134,7 @@ main :: proc() {
 		world,
 		bmath.TRANSFORM_IDENTITY,
 		brender.Camera{},
-		brender.Clear_Color({0.3, 0.6, 1.0, 1.0}), 
+		brender.Clear_Color({0.3, 0.6, 1.0, 1.0}),
 		brender.Tonemapping(brender.Agx_Tonemapping{}),
 		Fly_Camera{},
 	)
@@ -233,8 +233,10 @@ control_flycam :: proc(world: ^becs.World, input: ^binput.Input, dt: f32) {
 
 	default_options := default_flycam_options()
 	default_controls := default_flycam_controls()
-	flycam_controls := becs.get_component(world, entity, Fly_Camera_Controls) or_else &default_controls
-	flycam_options := becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
+	flycam_controls :=
+		becs.get_component(world, entity, Fly_Camera_Controls) or_else &default_controls
+	flycam_options :=
+		becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
 
 	// Walk around
 	right := bmath.transform_right(transform^)
@@ -283,7 +285,8 @@ update_flycam :: proc(world: ^becs.World, dt: f32) {
 	}
 
 	default_options := default_flycam_options()
-	flycam_options := becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
+	flycam_options :=
+		becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
 
 	transform.translation += flycam.velocity * dt
 	flycam.zoom = linalg.lerp(
@@ -305,7 +308,8 @@ update_camera :: proc(world: ^becs.World) {
 	}
 
 	default_options := default_flycam_options()
-	flycam_options := becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
+	flycam_options :=
+		becs.get_component(world, entity, Fly_Camera_Options) or_else &default_options
 
 	transform.rotation = linalg.quaternion_from_euler_angles(flycam.yaw, flycam.pitch, 0.0, .YXZ)
 	switch &p in camera.projection {

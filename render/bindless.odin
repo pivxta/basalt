@@ -7,7 +7,7 @@ import "core:container/handle_map"
 
 Sampler_Desc :: struct {
 	address_mode: vk.SamplerAddressMode,
-	filter:   vk.Filter,
+	filter:       vk.Filter,
 	border_color: vk.BorderColor,
 	compare:      Maybe(vk.CompareOp),
 }
